@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: live-location-tracker
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: SESSION_TTL_HOURS
+        value: 24
