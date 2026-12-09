@@ -2,15 +2,24 @@
   "name": "consent-live-location-sharing",
   "version": "1.1.0",
   "private": true,
-  "description": "Consent-based live location sharing using Node.js, Socket.IO and local JSON file storage",
-  "main": "server.js",
-  "scripts": { "start": "node server.js", "dev": "node --watch server.js" },
-  "engines": { "node": ">=20" },
+  "description": "Consent-based live location sharing on Netlify Server with Socket.IO and Netlify Database",
+  "scripts": {
+    "dev": "netlify dev --port 8889"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "dependencies": {
-    "dotenv": "^16.4.7",
+    "@netlify/database": "^2.0.4",
+    "@netlify/server": "^0.1.6",
+    "drizzle-orm": "^1.0.0-beta.22",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "socket.io": "^4.8.1"
-  }
+  },
+  "devDependencies": {
+    "drizzle-kit": "^1.0.0-beta.22"
+  },
+  "type": "module"
 }
