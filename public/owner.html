@@ -148,9 +148,10 @@ if (!sessionId || !ownerKey) {
     if (event && event.error) console.error('Map error:', event.error);
   });
 
-  socket = io({ auth: { role: 'owner', sessionId, ownerToken: ownerKey } });
-  socket.on('connect', () => status('Connected. Waiting for your friend to start sharing.'));
+  socket = io({ transports: ['websocket'], auth: { role: 'owner', sessionId, ownerToken: ownerKey } });
+  socket.on('connect', () => { status('Connected. Waiting for your friend to start sharing.'); if (map && map.isStyleLoaded()) loadHistory(); });
   socket.on('connect_error', error => status(error.message || 'Connection failed.'));
+  socket.on('disconnect', reason => { status('Connection lost. Reconnecting…'); if (reason === 'io server disconnect') setTimeout(() => socket.connect(), 500); });
   socket.on('sharing:status', data => status(data.sharing ? 'Friend is sharing their location.' : 'Sharing is stopped.'));
   socket.on('location:updated', point => {
     showPoint(point);
