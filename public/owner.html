@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Owner dashboard - Live Location</title>
+  <link rel="stylesheet" href="/style.css">
+  <link href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css" rel="stylesheet">
+  <style>
+    #map { height: 450px; width: 100%; border-radius: 14px; overflow: hidden; }
+    .map-error { padding: 12px; color: #9f1239; }
+  </style>
+</head>
+<body>
+<main class="dashboard">
+  <header>
+    <div>
+      <div class="eyebrow">PRIVATE OWNER DASHBOARD</div>
+      <h1>Live location</h1>
+      <p id="status" class="muted">Connecting…</p>
+    </div>
+    <a href="/" class="secondary-link">New session</a>
+  </header>
+
+  <div id="map" role="application" aria-label="Map showing shared location"></div>
+  <section class="coords">
+    <div><span>Latitude</span><strong id="lat">—</strong></div>
+    <div><span>Longitude</span><strong id="lng">—</strong></div>
+    <div><span>Accuracy</span><strong id="accuracy">—</strong></div>
+    <div><span>Last update</span><strong id="updated">—</strong></div>
+  </section>
+
+  <section class="history">
+    <div class="history-head">
+      <h2>Location history</h2>
+      <button id="refresh">Refresh history</button>
+    </div>
+    <p class="small">Up to the latest 500 recorded points. History is visible only through this private owner link.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Time</th><th>Latitude</th><th>Longitude</th><th>Accuracy</th></tr></thead>
+        <tbody id="historyRows"><tr><td colspan="4">No points yet.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+  <p class="small">Sharing stops when the sharer stops or disconnects. Treat this owner URL like a password.</p>
+</main>
+
+<script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const sessionId = params.get('id');
+const ownerKey = params.get('key');
+const $ = id => document.getElementById(id);
+const status = message => { $('status').textContent = message; };
+const fmt = value => new Date(value).toLocaleString();
+let map = null;
+let marker = null;
+let routeCoordinates = [];
+let socket = null;
+
+function updateRoute() {
+  if (!map || !map.isStyleLoaded()) return;
+  const source = map.getSource('shared-location-route');
+  if (source) {
+    source.setData({
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'LineString', coordinates: routeCoordinates }
+    });
+  }
+}
+
+function showPoint(point, moveMap = true) {
+  const lngLat = [Number(point.lng), Number(point.lat)];
+  if (!Number.isFinite(lngLat[0]) || !Number.isFinite(lngLat[1])) return;
+
+  if (!marker) {
+    marker = new maplibregl.Marker({ color: '#2563eb' })
+      .setLngLat(lngLat)
+      .setPopup(new maplibregl.Popup().setText('Shared device'))
+      .addTo(map);
+  } else {
+    marker.setLngLat(lngLat);
+  }
+
+  if (moveMap) map.easeTo({ center: lngLat, zoom: 15 });
+  $('lat').textContent = Number(point.lat).toFixed(6);
+  $('lng').textContent = Number(point.lng).toFixed(6);
+  $('accuracy').textContent = point.accuracy == null ? '—' : '± ' + Math.round(point.accuracy) + ' m';
+  $('updated').textContent = point.recordedAt || point.recorded_at ? fmt(point.recordedAt || point.recorded_at) : '—';
+}
+
+async function loadHistory() {
+  try {
+    const response = await fetch(`/api/sessions/${sessionId}/history`, {
+      headers: { 'x-owner-token': ownerKey }
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not load history.');
+    const points = data.points || [];
+    $('historyRows').innerHTML = points.length
+      ? points.map(point => `<tr><td>${fmt(point.recorded_at)}</td><td>${Number(point.lat).toFixed(6)}</td><td>${Number(point.lng).toFixed(6)}</td><td>${point.accuracy == null ? '—' : Math.round(point.accuracy) + ' m'}</td></tr>`).join('')
+      : '<tr><td colspan="4">No points yet.</td></tr>';
+
+    routeCoordinates = [...points].reverse().map(point => [Number(point.lng), Number(point.lat)]);
+    if (routeCoordinates.length) {
+      showPoint(points[0], false);
+      updateRoute();
+      if (routeCoordinates.length === 1) map.easeTo({ center: routeCoordinates[0], zoom: 15 });
+      else map.fitBounds(routeCoordinates.reduce((bounds, coord) => bounds.extend(coord), new maplibregl.LngLatBounds(routeCoordinates[0], routeCoordinates[0])), { padding: 40, maxZoom: 15 });
+    }
+  } catch (error) {
+    status(error.message);
+  }
+}
+
+if (!sessionId || !ownerKey) {
+  status('Invalid owner link. Return home and create a new session.');
+} else if (!window.maplibregl) {
+  status('Map library failed to load. Check your internet connection and refresh.');
+} else {
+  map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [78.9629, 20.5937],
+    zoom: 4
+  });
+  map.addControl(new maplibregl.NavigationControl(), 'top-right');
+  map.addControl(new maplibregl.AttributionControl({ compact: true }));
+
+  map.on('load', () => {
+    map.addSource('shared-location-route', {
+      type: 'geojson',
+      data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } }
+    });
+    map.addLayer({
+      id: 'shared-location-route-line',
+      type: 'line',
+      source: 'shared-location-route',
+      paint: { 'line-color': '#2563eb', 'line-width': 4, 'line-opacity': 0.8 }
+    });
+    updateRoute();
+    loadHistory();
+  });
+  map.on('error', event => {
+    if (event && event.error) console.error('Map error:', event.error);
+  });
+
+  socket = io({ auth: { role: 'owner', sessionId, ownerToken: ownerKey } });
+  socket.on('connect', () => status('Connected. Waiting for your friend to start sharing.'));
+  socket.on('connect_error', error => status(error.message || 'Connection failed.'));
+  socket.on('sharing:status', data => status(data.sharing ? 'Friend is sharing their location.' : 'Sharing is stopped.'));
+  socket.on('location:updated', point => {
+    showPoint(point);
+    routeCoordinates.push([Number(point.lng), Number(point.lat)]);
+    updateRoute();
+    status('Live location received.');
+    loadHistory();
+  });
+
+  $('refresh').addEventListener('click', loadHistory);
+  fetch(`/api/sessions/${sessionId}`, { headers: { 'x-owner-token': ownerKey } })
+    .then(response => { if (!response.ok) throw new Error('Owner link invalid or expired.'); return response.json(); })
+    .then(data => status(data.sharing ? 'Friend is sharing their location.' : 'Connected. Waiting for your friend to start sharing.'))
+    .catch(error => status(error.message));
+}
+</script>
+</body>
+</html>
